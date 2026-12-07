@@ -5,7 +5,6 @@ import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.chat.prompt.PromptTemplate;
 import org.springframework.ai.document.Document;
-import org.springframework.ai.embedding.EmbeddingModel;
 import org.springframework.ai.rag.Query;
 import org.springframework.ai.rag.generation.augmentation.ContextualQueryAugmenter;
 import org.springframework.beans.factory.annotation.Value;
@@ -38,7 +37,7 @@ public class QueryService {
 
             Question: {query}""");
 
-    private final EmbeddingModel embeddingModel;
+    private final ChunkEmbedder embedder;
     private final ChunkRetriever retriever;
     private final ChatClient chatClient;
     private final String chatModel;
@@ -47,9 +46,9 @@ public class QueryService {
             .documentFormatter(QueryService::numberedContext)
             .build();
 
-    public QueryService(EmbeddingModel embeddingModel, ChunkRetriever retriever, ChatClient.Builder chatClient,
+    public QueryService(ChunkEmbedder embedder, ChunkRetriever retriever, ChatClient.Builder chatClient,
                         @Value("${spring.ai.google.genai.chat.options.model}") String chatModel) {
-        this.embeddingModel = embeddingModel;
+        this.embedder = embedder;
         this.retriever = retriever;
         this.chatClient = chatClient.build();
         this.chatModel = chatModel;
@@ -63,7 +62,7 @@ public class QueryService {
     // with that stage's part of the QueryResult.
     public QueryResult ask(UUID runId, QueryRequest request, BiConsumer<String, Object> onStage) {
         // 1. Embed the question with the same model used for the chunks.
-        float[] vector = callModel("embedding", () -> embeddingModel.embed(request.question()));
+        float[] vector = callModel("embedding", () -> embedder.embedQuestion(request.question()));
         float[] preview = Arrays.copyOf(vector, Math.min(VECTOR_PREVIEW, vector.length));
         onStage.accept("question", Map.of("question", request.question(), "dimensions", vector.length, "queryVectorPreview", preview));
 
