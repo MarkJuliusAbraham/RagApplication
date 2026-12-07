@@ -48,7 +48,8 @@ export default function Inspector({ selected, document, documents, splitting, in
   }, [rowsDone, revealRows])
   return <div className="inspection-grid">
     <aside className="explanation"><div className="explanation-title"><Icon name="book" size={17} /><span>Stage details</span><span>{String(stages.filter(s => s.lane === stage.lane).findIndex(s => s.id === stage.id) + 1).padStart(2, '0')} / 04</span></div><h3>{stage.explanation}</h3><p>{stage.body}</p><div className="io-row"><span>IN</span><strong>{stage.input}</strong></div><div className="io-row"><span>OUT</span><strong>{stage.output}</strong></div><div className="lesson-note"><Icon name="info" size={17} /><p>{stage.fact}</p></div></aside>
-    <section className="inspector"><div className="panel-heading"><div className="panel-title"><span className={`small-icon ${stage.role}`}><Icon name={stage.icon} size={17} /></span><h2>{stage.title}</h2></div></div>
+    <section className="inspector"><div className="panel-heading"><div className="panel-title"><span className={`small-icon ${stage.role}`}><Icon name={stage.icon} size={17} /></span><h2>{stage.title}</h2></div>
+      {['chunks', 'embeddings'].includes(selected) && document && <label className="panel-document">Document<select value={document.id} onChange={event => onDocumentSelect(event.target.value)}>{documents.map(doc => <option value={doc.id} key={doc.id}>{doc.name}</option>)}</select></label>}</div>
       <div className="inspector-content" ref={content}>
         <>
         {selected === 'documents' && <DocumentCollection onAdd={onDocumentsAdd} ingestion={ingestion} documents={documents} selectedId={document?.id} onSelect={onDocumentSelect} />}

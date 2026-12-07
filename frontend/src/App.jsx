@@ -62,21 +62,21 @@ export default function App() {
 
   return <main className="demo-page">
     <header className="demo-header">
-      <div><h1>Retrieval-augmented generation</h1><p>Document ingestion, vector retrieval, and response generation.</p></div>
+      <h1>Retrieval-augmented generation</h1>
+      <div className="pipeline-tabs" role="tablist" aria-label="Pipeline phase" onKeyDown={event => {
+        const tabs = Array.from(event.currentTarget.querySelectorAll('[role="tab"]'))
+        const current = tabs.indexOf(event.target)
+        if (current < 0 || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+        event.preventDefault()
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? 1 : (current + 1) % 2
+        tabs[next].focus()
+        tabs[next].click()
+      }}>
+        {[['ingestion', 'Document Ingestion', 'documents'], ['query', 'Query Pipeline', 'question']].map(([lane, label, firstStage]) =>
+          <button key={lane} role="tab" id={lane + '-tab'} aria-selected={activeLane === lane} aria-controls={lane + '-panel'} tabIndex={activeLane === lane ? 0 : -1} onClick={() => setSelected(firstStage)}><Icon name={lane === 'ingestion' ? 'database' : 'search'} size={17} />{label}</button>
+        )}
+      </div>
     </header>
-    <div className="pipeline-tabs" role="tablist" aria-label="Pipeline phase" onKeyDown={event => {
-      const tabs = Array.from(event.currentTarget.querySelectorAll('[role="tab"]'))
-      const current = tabs.indexOf(event.target)
-      if (current < 0 || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
-      event.preventDefault()
-      const next = event.key === 'Home' ? 0 : event.key === 'End' ? 1 : (current + 1) % 2
-      tabs[next].focus()
-      tabs[next].click()
-    }}>
-      {[['ingestion', 'Document Ingestion', 'documents'], ['query', 'Query Pipeline', 'question']].map(([lane, label, firstStage]) =>
-        <button key={lane} role="tab" id={lane + '-tab'} aria-selected={activeLane === lane} aria-controls={lane + '-panel'} tabIndex={activeLane === lane ? 0 : -1} onClick={() => setSelected(firstStage)}><Icon name={lane === 'ingestion' ? 'database' : 'search'} size={17} />{label}</button>
-      )}
-    </div>
     <section role="tabpanel" id={activeLane + '-panel'} aria-labelledby={activeLane + '-tab'} tabIndex={0}>
     {activeLane === 'ingestion' && <IngestionConfiguration configuration={ingestion.status === 'running' ? ingestion.requestSettings : editingConfiguration || !ingestion.settings ? configuration : ingestion.settings} onChange={setConfiguration} editing={editingConfiguration || !ingestion.settings} status={ingestion.status} hasResults={!!ingestion.settings} onNewRun={() => { setConfiguration({ ...ingestion.settings }); setEditingConfiguration(true) }} onStart={startIngestion} onClear={clear} />}
     {ingestion.error && <div className="ingestion-error" role="alert">{ingestion.error}</div>}
@@ -88,13 +88,7 @@ export default function App() {
       <button type="submit" className="ask-button" disabled={!ingestion.runId || !question.trim() || query.status === 'running'}>{query.status === 'running' ? 'Running…' : 'Run query pipeline'}<Icon name="arrow" size={16} /></button>
     </form>}
     {activeLane === 'query' && query.error && <div className="ingestion-error" role="alert">{query.error}</div>}
-    {activeLane === 'ingestion' && document && <section className="selected-document-card" aria-label="Selected document">
-      <span className="selected-document-icon"><Icon name="files" size={22} /></span>
-      <div className="selected-document-field"><label htmlFor="selected-document">Selected document</label><div className="document-select-control"><select id="selected-document" value={document.id} onChange={event => selectDocument(event.target.value)}>{documents.map(doc => <option value={doc.id} key={doc.id}>{doc.name}</option>)}</select><Icon name="chevron" size={15} /></div></div>
-      <div className="selected-document-metadata"><strong>{ingestion.status === 'running' ? 'Ingesting…' : ingestion.settings ? `${document.chunks.length} chunks` : 'Not ingested'}</strong><span>{new TextEncoder().encode(document.text).length} bytes · Markdown</span></div>
-    </section>}
     <Inspector key={selected} selected={selected} document={document} documents={documents} splitting={splitting} ingestion={ingestion} onDocumentsAdd={files => { setStagedDocuments(current => [...current, ...files]); if (files.length) { setDocumentId(files[0].id); setEditingConfiguration(true) } }} onDocumentSelect={selectDocument} query={query.result} queryRunning={query.status === 'running'} onSource={showSource} />
     </section>
-    <footer>Both pipelines run on the Java backend with Spring AI, Gemini and PostgreSQL + pgvector.</footer>
   </main>
 }

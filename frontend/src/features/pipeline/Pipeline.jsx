@@ -11,7 +11,6 @@ function StageNode({ stage, selected, completed, running, onSelect }) {
 }
 export default function Pipeline({ active, documents, splitting, lane, selected, completed, running, onSelect }) {
   return <section className={`pipeline ${active ? 'ingestion-active' : ''}`} aria-label="Interactive RAG pipeline">
-    <div className="canvas-top"><span><span className="live-dot" />{active ? (lane === 'ingestion' ? 'INGESTION RUNNING' : 'QUERY RUNNING') : 'INTERACTIVE PIPELINE'}</span></div>
     <div className="flow-lane">
       <div className="flow-row">{stages.filter(s => s.lane === lane).map((stage, i) => <div className="node-slot" key={stage.id}><StageNode stage={describeStage(stage, documents, splitting)} selected={selected === stage.id} completed={completed.includes(stage.id)} running={running && selected === stage.id} onSelect={onSelect} />{i < 3 && <span className="connector" aria-hidden="true"><Icon name="arrow" size={17} /></span>}</div>)}</div>
     </div>
