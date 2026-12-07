@@ -1,58 +1,82 @@
 package com.example.rag.ingestion;
 
+import com.example.rag.model.SplitSettings;
+import com.example.rag.service.IngestionService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.jdbc.core.simple.JdbcClient;
+import jakarta.persistence.EntityManager;
+import com.example.rag.TestcontainersConfiguration;
+import org.springframework.context.annotation.Import;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 import java.util.List;
-import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
-import static com.example.rag.ingestion.IngestionModels.*;
+import static com.example.rag.model.IngestionModels.*;
 
 @SpringBootTest
+@Import(TestcontainersConfiguration.class)
 @Transactional
 class IngestionTests {
     @Autowired IngestionService service;
-    @Autowired DocumentSplitter splitter;
-    @Autowired JdbcClient jdbc;
+    @Autowired EntityManager entityManager;
 
     @Test
-    void preservesSourcesAndRunSettingsAndReusesDocumentsAcrossRuns() {
-        var source = new Source("fixture", "test-" + UUID.randomUUID() + ".md", "First sentence. Second sentence.\r\n\r\nThird paragraph.");
-        var request = new Request(UUID.randomUUID(), new Settings("paragraph", 30, 5), List.of(source));
-        var first = service.ingest(request);
+    void preservesSourcesAndRunSettings() {
+        var source = new Source("fixture", "test.md", "First sentence. Second sentence.\r\n\r\nThird paragraph.");
+        var first = service.ingest(new Request(new SplitSettings("paragraph", 30, 5), List.of(source)));
         assertEquals(2, first.documents().getFirst().chunks().size());
-        assertEquals(first, service.ingest(request));
-        var second = service.ingest(new Request(UUID.randomUUID(), new Settings("sentence", 30, 5), List.of(source)));
+        var second = service.ingest(new Request(new SplitSettings("sentence", 30, 5), List.of(source)));
         assertEquals(3, second.documents().getFirst().chunks().size());
-        assertEquals(first.documents().getFirst().persistedId(), second.documents().getFirst().persistedId());
+        assertNotEquals(first.id(), second.id());
         assertEquals("paragraph", service.get(first.id()).settings().method());
+        assertEquals("fixture", service.get(first.id()).documents().getFirst().id());
         assertEquals(source.text(), service.get(first.id()).documents().getFirst().text());
         for (var chunk : second.documents().getFirst().chunks()) {
             assertEquals(chunk.text(), source.text().substring(chunk.start(), chunk.end()));
+            assertEquals(768, chunk.dimensions());
+            assertEquals(48, chunk.embeddingPreview().length);
         }
-        assertEquals(0, jdbc.sql("SELECT count(*) FROM rag.document_chunks WHERE run_id = ? AND embedding IS NOT NULL")
-                .param(second.id()).query(Integer.class).single());
+        // Every stored chunk has a 768-dimension vector in pgvector.
+        assertEquals(3L, ((Number) entityManager.createNativeQuery("""
+                SELECT count(*) FROM rag.document_chunks c JOIN rag.documents d ON d.id = c.document_id
+                WHERE d.run_id = :id AND vector_dims(c.embedding) = 768""")
+                .setParameter("id", second.id()).getSingleResult()).longValue());
     }
 
     @Test
-    void fixedWordChunksOverlapAndRetainUtf16Offsets() {
-        var text = "one 😀 two three four five six seven";
-        var chunks = splitter.split(text, new Settings("words", 4, 2));
-        assertEquals(List.of("one 😀 two three", "two three four five", "four five six seven"), chunks.stream().map(Chunk::text).toList());
-        for (var chunk : chunks) assertEquals(chunk.text(), text.substring(chunk.start(), chunk.end()));
+    void storesRunsSplitIntoFixedCharactersAndReportsEachStage() {
+        var stages = new java.util.LinkedHashMap<String, Object>();
+        var run = service.ingest(new Request(new SplitSettings("characters", 10, 0),
+                List.of(new Source("fixture", "test.md", "Laptops arrive in three days."))), stages::put);
+        assertEquals(List.of("documents", "chunks", "embeddings", "store"), List.copyOf(stages.keySet()));
+        // The chunks stage already carries the split text, before anything is embedded or saved.
+        var chunked = (Run) stages.get("chunks");
+        assertEquals(List.of("Laptops ar", "rive in th", "ree days."),
+                chunked.documents().getFirst().chunks().stream().map(StoredChunk::text).toList());
+        assertEquals(0, chunked.documents().getFirst().chunks().getFirst().dimensions());
+        assertEquals("characters", run.settings().method());
+        assertEquals(3, run.documents().getFirst().chunks().size());
     }
 
     @Test
-    void rejectsInvalidOverlapAndReusedIdsWithDifferentSettings() {
+    void deleteAllRemovesEveryRun() {
+        var run = service.ingest(new Request(new SplitSettings("paragraph", 30, 5),
+                List.of(new Source("fixture", "test.md", "One.\n\nTwo."))));
+        service.deleteAll();
+        // This test is one transaction, so drop JPA's cached copy of the run before reading it again.
+        entityManager.clear();
+        assertThrows(ResponseStatusException.class, () -> service.get(run.id()));
+        assertEquals(0L, ((Number) entityManager.createNativeQuery("SELECT count(*) FROM rag.document_chunks")
+                .getSingleResult()).longValue());
+    }
+
+    @Test
+    void rejectsInvalidOverlapAndDuplicateClientIds() {
         var source = new Source("fixture", "test.txt", "One two three.");
         assertThrows(ResponseStatusException.class, () -> service.ingest(
-                new Request(UUID.randomUUID(), new Settings("words", 3, 3), List.of(source))));
-        var id = UUID.randomUUID();
-        service.ingest(new Request(id, new Settings("paragraph", 30, 5), List.of(source)));
+                new Request(new SplitSettings("words", 3, 3), List.of(source))));
         assertThrows(ResponseStatusException.class, () -> service.ingest(
-                new Request(id, new Settings("sentence", 30, 5), List.of(source))));
+                new Request(new SplitSettings("paragraph", 30, 5), List.of(source, source))));
     }
 }

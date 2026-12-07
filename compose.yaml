@@ -26,6 +26,7 @@ services:
       DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME:-rag}
       DB_USER: ${DB_USER:-rag}
       DB_PASSWORD: ${DB_PASSWORD:-rag_local}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-not-set}
     ports:
       - "127.0.0.1:${BACKEND_PORT:-8080}:8080"
     depends_on:

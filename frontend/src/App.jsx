@@ -1,103 +1,69 @@
 import { useEffect, useState } from 'react'
 import Icon from './components/Icon'
-import Pipeline from './components/Pipeline'
-import Inspector from './components/Inspector'
-import { documents as sourceDocuments, examples, stages } from './data/demo'
-import DocumentSummary from './features/ingestion/DocumentSummary'
+import Pipeline from './features/pipeline/Pipeline'
+import Inspector from './features/pipeline/Inspector'
+import { stages } from './data/demo'
 import useIngestion from './features/ingestion/useIngestion'
 import IngestionConfiguration from './features/ingestion/IngestionConfiguration'
-import { buildCorpus, defaultSplitting, resolveExample } from './features/ingestion/chunking'
+import { defaultSplitting } from './features/chunking/chunking'
+import useQuery from './features/query/useQuery'
 import './App.css'
 
 export default function App() {
   const ingestion = useIngestion()
+  const query = useQuery()
   const [inspectedStage, setSelected] = useState('documents')
-  const [documentId, setDocumentId] = useState('remote')
-  const [completed, setCompleted] = useState([])
-  const [running, setRunning] = useState(false)
-  const [cursor, setCursor] = useState(-1)
-  const [exampleIndex, setExampleIndex] = useState(0)
+  const [documentId, setDocumentId] = useState(null)
+  const [question, setQuestion] = useState('')
   const [topK, setTopK] = useState(3)
-  const [stagedDocuments, setStagedDocuments] = useState(sourceDocuments)
+  const [stagedDocuments, setStagedDocuments] = useState([])
   const [configuration, setConfiguration] = useState(defaultSplitting)
   const [editingConfiguration, setEditingConfiguration] = useState(false)
   const splitting = ingestion.settings || defaultSplitting
   const sources = [...stagedDocuments, ...ingestion.documents.filter(saved => !stagedDocuments.some(doc => doc.id === saved.id))]
   const documents = sources.map(doc => ({ ...doc, chunks: ingestion.documents.find(saved => saved.id === doc.id && saved.text === doc.text)?.chunks || [] }))
   const document = documents.find(d => d.id === documentId) || documents[0]
-  const example = resolveExample(examples[exampleIndex], buildCorpus(sourceDocuments, defaultSplitting))
-  const selected = ingestion.status === 'running' && stages.find(stage => stage.id === inspectedStage).lane === 'ingestion'
-    ? ingestion.stageId : inspectedStage
+  // While a pipeline runs, the backend's progress events decide which stage is highlighted.
+  const inspectedLane = stages.find(stage => stage.id === inspectedStage).lane
+  const selected = ingestion.status === 'running' && inspectedLane === 'ingestion' ? ingestion.stageId
+    : query.status === 'running' && inspectedLane === 'query' ? query.stageId : inspectedStage
   const activeLane = stages.find(stage => stage.id === selected).lane
-  const laneStart = activeLane === 'ingestion' ? 0 : 4
-  const laneEnd = laneStart + 4
-
-  useEffect(() => {
-    if (!running) return
-    const timer = setTimeout(() => {
-      const next = cursor + 1
-      if (next >= laneEnd) { setRunning(false); return }
-      setCursor(next)
-      setSelected(stages[next].id)
-      setCompleted(stages.slice(laneStart, next + 1).map(s => s.id))
-    }, cursor === -1 ? 100 : 2200)
-    return () => clearTimeout(timer)
-  }, [running, cursor, laneStart, laneEnd])
+  const pipelineRunning = activeLane === 'ingestion' ? ingestion.status === 'running' : query.status === 'running'
 
   async function startIngestion() {
-    setRunning(false)
-    setCompleted([])
     setSelected('documents')
-    setCursor(0)
     setEditingConfiguration(false)
+    query.reset()
     const succeeded = await ingestion.start(configuration, documents)
-    if (!succeeded) setEditingConfiguration(true)
+    // Stay on Store while its rows finish appearing; the effect below then returns to Documents.
+    if (succeeded) setSelected('store'); else setEditingConfiguration(true)
+  }
+  // Once the stored rows are shown, go back to Documents, where each document is marked as chunked.
+  useEffect(() => { if (ingestion.animateCompletion) setSelected('documents') }, [ingestion.animateCompletion])
+
+  // Both actions wipe the database. "results" keeps the uploaded files for another run;
+  // "database" also removes them, so documents must be uploaded again.
+  async function clear(action) {
+    if (await ingestion.clearDatabase()) {
+      query.reset()
+      if (action === 'database') { setStagedDocuments([]); setDocumentId(null) }
+      setSelected('documents'); setEditingConfiguration(true)
+    }
   }
 
-  function selectStage(id) {
-    setRunning(false)
-    setSelected(id)
-    setCursor(stages.findIndex(stage => stage.id === id))
-  }
-  function reset() {
-    if (activeLane === 'ingestion') { ingestion.reset(); setEditingConfiguration(true) }
-    setRunning(false); setCursor(laneStart - 1); setCompleted([]); setSelected(stages[laneStart].id)
-  }
-  function advance() {
-    setRunning(false)
-    const next = cursor >= laneEnd - 1 ? laneStart : cursor + 1
-    setCursor(next); setSelected(stages[next].id)
-    setCompleted(stages.slice(laneStart, next + 1).map(s => s.id))
-  }
-  function play() {
-    if (running) { setRunning(false); return }
-    if (cursor >= laneEnd - 1) { setCursor(laneStart - 1); setCompleted([]) }
-    setRunning(true)
-  }
-  function chooseQuestion(index) {
-    setExampleIndex(index); setDocumentId(examples[index].doc)
-    setCompleted([]); setCursor(3); setSelected('question'); setRunning(false)
-  }
-  function selectDocument(id) {
-    setDocumentId(id)
-    setRunning(false)
-  }
-  function showSource(id) { setDocumentId(id); selectStage('documents') }
-  function runQuestion() {
-    setSelected('question'); setCursor(4)
-    setCompleted(['question']); setRunning(true)
+  function selectDocument(id) { setDocumentId(id) }
+  function showSource(id) { setDocumentId(id); setSelected('documents') }
+  // Runs the query pipeline on the backend; its progress events move the highlighted stage.
+  async function runQuestion(event) {
+    event.preventDefault()
+    setSelected('question')
+    if (await query.ask(ingestion.runId, question.trim(), topK)) setSelected('answer')
   }
 
   return <main className="demo-page">
     <header className="demo-header">
       <div><h1>Retrieval-augmented generation</h1><p>Document ingestion, vector retrieval, and response generation.</p></div>
-      <div className="playback">
-        <button className="reset-button" disabled={ingestion.status === 'running'} onClick={reset}><Icon name="reset" size={16} />Reset</button>
-        <button className="step-button" disabled={activeLane === 'ingestion' && ingestion.status === 'running'} onClick={advance}>Next step<Icon name="chevron" size={14} /></button>
-        <button className="primary-button" disabled={activeLane === 'ingestion' && ingestion.status === 'running'} onClick={play}><Icon name={running ? 'pause' : 'play'} size={14} />{running ? 'Pause walkthrough' : cursor < laneStart || cursor === laneEnd - 1 ? 'Play walkthrough' : 'Continue walkthrough'}</button>
-      </div>
     </header>
-    <DocumentSummary processedCount={documents.filter(doc => ingestion.documentStatus(doc) === 'complete').length} ingestionStatus={ingestion.status} documents={documents} onInspect={() => selectStage('documents')} />
     <div className="pipeline-tabs" role="tablist" aria-label="Pipeline phase" onKeyDown={event => {
       const tabs = Array.from(event.currentTarget.querySelectorAll('[role="tab"]'))
       const current = tabs.indexOf(event.target)
@@ -108,25 +74,27 @@ export default function App() {
       tabs[next].click()
     }}>
       {[['ingestion', 'Document Ingestion', 'documents'], ['query', 'Query Pipeline', 'question']].map(([lane, label, firstStage]) =>
-        <button key={lane} role="tab" id={lane + '-tab'} aria-selected={activeLane === lane} aria-controls={lane + '-panel'} tabIndex={activeLane === lane ? 0 : -1} onClick={() => { selectStage(firstStage); setCompleted([]); setCursor(lane === 'ingestion' ? -1 : 3) }}><Icon name={lane === 'ingestion' ? 'database' : 'search'} size={17} />{label}</button>
+        <button key={lane} role="tab" id={lane + '-tab'} aria-selected={activeLane === lane} aria-controls={lane + '-panel'} tabIndex={activeLane === lane ? 0 : -1} onClick={() => setSelected(firstStage)}><Icon name={lane === 'ingestion' ? 'database' : 'search'} size={17} />{label}</button>
       )}
     </div>
     <section role="tabpanel" id={activeLane + '-panel'} aria-labelledby={activeLane + '-tab'} tabIndex={0}>
-    {activeLane === 'ingestion' && <IngestionConfiguration configuration={ingestion.status === 'running' ? ingestion.requestSettings : editingConfiguration || !ingestion.settings ? configuration : ingestion.settings} onChange={setConfiguration} editing={editingConfiguration || !ingestion.settings} status={ingestion.status} hasResults={!!ingestion.settings} onNewRun={() => { setConfiguration({ ...ingestion.settings }); setEditingConfiguration(true) }} onStart={startIngestion} />}
+    {activeLane === 'ingestion' && <IngestionConfiguration configuration={ingestion.status === 'running' ? ingestion.requestSettings : editingConfiguration || !ingestion.settings ? configuration : ingestion.settings} onChange={setConfiguration} editing={editingConfiguration || !ingestion.settings} status={ingestion.status} hasResults={!!ingestion.settings} onNewRun={() => { setConfiguration({ ...ingestion.settings }); setEditingConfiguration(true) }} onStart={startIngestion} onClear={clear} />}
     {ingestion.error && <div className="ingestion-error" role="alert">{ingestion.error}</div>}
-    <Pipeline ingestionActive={activeLane === 'ingestion' && ingestion.status === 'running'} documents={documents} splitting={splitting} lane={activeLane} selected={selected} completed={activeLane === 'ingestion' && ingestion.status !== 'idle' ? ingestion.completedStages : completed} running={running || (activeLane === 'ingestion' && ingestion.status === 'running')} onSelect={selectStage} />
-    {activeLane === 'query' && <section className="question-bar">
+    <Pipeline active={pipelineRunning} documents={documents} splitting={splitting} lane={activeLane} selected={selected} completed={activeLane === 'ingestion' ? ingestion.completedStages : query.completedStages} running={pipelineRunning} onSelect={setSelected} />
+    {activeLane === 'query' && <form className="question-bar" onSubmit={runQuestion}>
       <Icon name="question" size={22} />
-      <div className="question-input"><label htmlFor="demo-question">Example question</label><select id="demo-question" value={exampleIndex} onChange={e => chooseQuestion(Number(e.target.value))}>{examples.map((e, i) => <option value={i} key={e.question}>{e.question}</option>)}</select></div>
-      <button onClick={runQuestion} className="ask-button">Run query pipeline<Icon name="arrow" size={16} /></button>
-    </section>}
-    <section className="selected-document-card" aria-label="Selected document">
+      <div className="question-input"><label htmlFor="question">{ingestion.runId ? 'Ask about the ingested documents' : 'Ingest documents before asking a question'}</label><input id="question" value={question} maxLength={1000} placeholder="Can I work remotely from another country?" onChange={e => setQuestion(e.target.value)} /></div>
+      <label className="top-k">Top K <select value={topK} onChange={e => setTopK(Number(e.target.value))}>{[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => <option key={n}>{n}</option>)}</select></label>
+      <button type="submit" className="ask-button" disabled={!ingestion.runId || !question.trim() || query.status === 'running'}>{query.status === 'running' ? 'Running…' : 'Run query pipeline'}<Icon name="arrow" size={16} /></button>
+    </form>}
+    {activeLane === 'query' && query.error && <div className="ingestion-error" role="alert">{query.error}</div>}
+    {activeLane === 'ingestion' && document && <section className="selected-document-card" aria-label="Selected document">
       <span className="selected-document-icon"><Icon name="files" size={22} /></span>
       <div className="selected-document-field"><label htmlFor="selected-document">Selected document</label><div className="document-select-control"><select id="selected-document" value={document.id} onChange={event => selectDocument(event.target.value)}>{documents.map(doc => <option value={doc.id} key={doc.id}>{doc.name}</option>)}</select><Icon name="chevron" size={15} /></div></div>
-      <div className="selected-document-metadata"><strong>{ingestion.settings ? `${document.chunks.length} chunks` : 'Not ingested'}</strong><span>{new TextEncoder().encode(document.text).length} bytes · Markdown</span></div>
+      <div className="selected-document-metadata"><strong>{ingestion.status === 'running' ? 'Ingesting…' : ingestion.settings ? `${document.chunks.length} chunks` : 'Not ingested'}</strong><span>{new TextEncoder().encode(document.text).length} bytes · Markdown</span></div>
+    </section>}
+    <Inspector key={selected} selected={selected} document={document} documents={documents} splitting={splitting} ingestion={ingestion} onDocumentsAdd={files => { setStagedDocuments(current => [...current, ...files]); if (files.length) { setDocumentId(files[0].id); setEditingConfiguration(true) } }} onDocumentSelect={selectDocument} query={query.result} queryRunning={query.status === 'running'} onSource={showSource} />
     </section>
-    <Inspector key={selected} selected={selected} document={document} documents={documents} splitting={splitting} ingestion={ingestion} onDocumentsAdd={files => { setStagedDocuments(current => [...current, ...files]); if (files.length) { setDocumentId(files[0].id); setEditingConfiguration(true) } }} onDocumentSelect={selectDocument} example={example} topK={topK} onTopK={setTopK} onSource={showSource} />
-    </section>
-    <footer>Document storage and chunking use the Java backend. Embeddings and the Query Pipeline remain demonstrations.</footer>
+    <footer>Both pipelines run on the Java backend with Spring AI, Gemini and PostgreSQL + pgvector.</footer>
   </main>
 }

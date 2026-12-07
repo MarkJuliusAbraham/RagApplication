@@ -4,29 +4,29 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.jdbc.core.JdbcTemplate;
+import jakarta.persistence.EntityManager;
+import org.springframework.context.annotation.Import;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@Import(TestcontainersConfiguration.class)
 class RagBackendApplicationTests {
 
     @LocalServerPort
     private int port;
 
     @Autowired
-    private JdbcTemplate jdbcTemplate;
+    private EntityManager entityManager;
 
     @Test
     void connectsToPostgresWithPgvectorEnabled() {
-        assertEquals(1, jdbcTemplate.queryForObject("SELECT count(*) FROM pg_extension WHERE extname = 'vector'", Integer.class));
-        assertEquals(1, jdbcTemplate.queryForObject("SELECT count(*) FROM information_schema.schemata WHERE schema_name = 'rag'", Integer.class));
+        assertEquals(1L, ((Number) entityManager.createNativeQuery("SELECT count(*) FROM pg_extension WHERE extname = 'vector'").getSingleResult()).longValue());
+        assertEquals(1L, ((Number) entityManager.createNativeQuery("SELECT count(*) FROM information_schema.schemata WHERE schema_name = 'rag'").getSingleResult()).longValue());
     }
 
     @Test
