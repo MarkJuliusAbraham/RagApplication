@@ -18,6 +18,7 @@ import org.testcontainers.utility.DockerImageName;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
+import java.util.concurrent.atomic.AtomicInteger;
 
 @TestConfiguration(proxyBeanMethods = false)
 public class TestcontainersConfiguration {
@@ -28,6 +29,9 @@ public class TestcontainersConfiguration {
                 .asCompatibleSubstituteFor("postgres"));
     }
 
+    // How many texts the fake embedding model has been asked for; the free tier counts each one.
+    public static final AtomicInteger EMBEDDED_TEXTS = new AtomicInteger();
+
     // Stands in for Gemini so tests need no API key or network: the same text always
     // gets the same 768-dimension vector.
     @Bean
@@ -36,6 +40,7 @@ public class TestcontainersConfiguration {
         return new EmbeddingModel() {
             @Override
             public EmbeddingResponse call(EmbeddingRequest request) {
+                EMBEDDED_TEXTS.addAndGet(request.getInstructions().size());
                 var embeddings = new ArrayList<Embedding>();
                 for (int i = 0; i < request.getInstructions().size(); i++) {
                     embeddings.add(new Embedding(fakeVector(request.getInstructions().get(i)), i));

@@ -45,6 +45,20 @@ class IngestionTests {
     }
 
     @Test
+    void embedsEachNewTextOnceAndReusesStoredVectors() {
+        var text = "Reuse check alpha.\n\nReuse check beta.\n\nReuse check alpha.";
+        var request = new Request(new SplitSettings("paragraph", 30, 5), List.of(new Source("reuse", "reuse.md", text)));
+        int before = TestcontainersConfiguration.EMBEDDED_TEXTS.get();
+        service.ingest(request);
+        // Three chunks, but "alpha" appears twice, so only two texts are sent.
+        assertEquals(2, TestcontainersConfiguration.EMBEDDED_TEXTS.get() - before);
+        var again = service.ingest(request);
+        // The same chunks again: every vector comes from the database, nothing is sent.
+        assertEquals(2, TestcontainersConfiguration.EMBEDDED_TEXTS.get() - before);
+        assertTrue(again.documents().getFirst().chunks().stream().allMatch(chunk -> chunk.dimensions() == 768));
+    }
+
+    @Test
     void storesRunsSplitIntoFixedCharactersAndReportsEachStage() {
         var stages = new java.util.LinkedHashMap<String, Object>();
         var run = service.ingest(new Request(new SplitSettings("characters", 10, 0),
